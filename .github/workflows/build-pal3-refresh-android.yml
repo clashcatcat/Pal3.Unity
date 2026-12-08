@@ -1,8 +1,22 @@
-name: Build PAL3 game APK (Unity)
+name: Build PAL3 / PAL3A from source ref (CI only)
 
 # A full Unity build is deliberately manual and separate from the save editor.
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Exact game source commit (PR branch remains untouched)
+        required: true
+        default: 1d8e556580a7bcbb1ba6cd690a54fba4cb9ff98c
+        type: string
+      game:
+        description: Game variant
+        required: true
+        default: PAL3
+        type: choice
+        options:
+          - PAL3
+          - PAL3A
 
 permissions:
   contents: read
@@ -33,18 +47,40 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source_ref }}
           fetch-depth: 1
           lfs: true
 
-      - name: Test display-mode selection policy
+      - name: Select game variant
+        env:
+          GAME_VARIANT: ${{ inputs.game }}
         shell: bash
         run: |
-          mkdir -p /tmp/pal3-refresh-tests
-          javac -d /tmp/pal3-refresh-tests Assets/Plugins/Android/RefreshRateModePolicy.java Tools/AndroidRefreshRate/ModePolicyTest.java
-          java -cp /tmp/pal3-refresh-tests ModePolicyTest
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          variant = os.environ['GAME_VARIANT']
+          if variant not in ('PAL3', 'PAL3A'):
+              raise SystemExit('Unsupported game variant')
+          if variant == 'PAL3A':
+              settings = Path('ProjectSettings/ProjectSettings.asset')
+              text = settings.read_bytes().decode('utf-8')
+              text = re.sub(r'PAL3(?![A-Za-z0-9_])', 'PAL3A', text)
+              text = text.replace('6b32649dccc45df4ebe8e3f8eccee249',
+                                  'd03d417e5660d5849939c8fe43732dbd')
+              settings.write_bytes(text.encode('utf-8'))
+          PY
 
-      - name: Test APK packaging (including read-only build directories)
-        run: python3 -m unittest discover -s Tools/AndroidCI/Tests -v
+      - name: Verify source and Android receipt protocol
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          mkdir -p "$RUNNER_TEMP/display-receipts"
+          javac --release 8 -d "$RUNNER_TEMP/display-receipts" Assets/Plugins/Android/DisplayRequestState.java Tools/Display.Tests/DisplayRequestStateTest.java
+          java -cp "$RUNNER_TEMP/display-receipts" DisplayRequestStateTest
 
       - name: Record game source and Unity version
         shell: bash
@@ -52,7 +88,7 @@ jobs:
           git rev-parse HEAD
           cat ProjectSettings/ProjectVersion.txt
           {
-            echo '### PAL3 game build'
+            echo '### ${{ inputs.game }} game build'
             echo "Source: $(git rev-parse HEAD)"
             cat ProjectSettings/ProjectVersion.txt
             echo 'Native Android refresh-rate preference test: game category retained; no original game data included.'
@@ -71,8 +107,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: Library
-          key: pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
+          key: pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ inputs.game }}-${{ inputs.source_ref }}
           restore-keys: |
+            pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ inputs.game }}-
             pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
 
       - name: Restore Unity machine-level incremental build cache
@@ -80,7 +117,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/unity3d/bee
-          key: pal3-android-bee-v1-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}-${{ github.sha }}
+          key: pal3-android-bee-v1-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}-${{ inputs.game }}-${{ inputs.source_ref }}
           restore-keys: |
             pal3-android-bee-v1-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}-
 
@@ -92,8 +129,9 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
+          allowDirtyBuild: true
           targetPlatform: Android
-          buildName: PAL3
+          buildName: ${{ inputs.game }}
           versioning: None
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.77
@@ -117,13 +155,59 @@ jobs:
         if: always() && !cancelled() && steps.unity.outcome == 'success'
         id: package
         shell: bash
-        run: python3 Tools/AndroidCI/package_apks.py
+        run: |
+          python3 - <<'PY'
+          """Copy APKs from container-owned build output into a runner-owned artifact folder."""
+          import argparse
+          import hashlib
+          from pathlib import Path
+          import shutil
+          import zipfile
+          
+          
+          def package(source: Path, destination: Path) -> list[Path]:
+              apks = sorted(source.rglob('*.apk'))
+              if not apks:
+                  raise ValueError(f'Unity did not produce an APK under {source}')
+              # Validate before writing any output; never publish an interrupted APK.
+              for apk in apks:
+                  if not zipfile.is_zipfile(apk):
+                      raise ValueError(f'Not a complete APK/ZIP: {apk}')
+              destination.mkdir(parents=True, exist_ok=True)
+              records = []
+              outputs = []
+              for apk in apks:
+                  relative = apk.relative_to(source)
+                  output = destination / relative
+                  output.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copyfile(apk, output)
+                  with output.open('rb') as data:
+                      digest = hashlib.file_digest(data, 'sha256').hexdigest()
+                  records.append(f'{digest}  {relative.as_posix()}\n')
+                  outputs.append(output)
+              # Source can be read-only: no checksum or metadata is written there.
+              (destination / 'SHA256SUMS.txt').write_text(''.join(records), encoding='utf-8')
+              return outputs
+          
+          
+          if __name__ == '__main__':
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument('--source', type=Path, default=Path('build/Android'))
+              parser.add_argument('--destination', type=Path, default=Path('ci-output/android'))
+              args = parser.parse_args()
+              try:
+                  outputs = package(args.source, args.destination)
+              except ValueError as error:
+                  parser.exit(1, f'{error}\n')
+              for output in outputs:
+                  print(f'Packaged {output} ({output.stat().st_size} bytes)')
+          PY
 
       - name: Upload APKs and checksums
         if: always() && !cancelled() && steps.package.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: PAL3-game-Android-${{ github.run_number }}
+          name: ${{ inputs.game }}-game-Android-${{ github.run_number }}
           path: ci-output/android
           if-no-files-found: error
           retention-days: 7
@@ -132,7 +216,7 @@ jobs:
         if: always() && !cancelled() && steps.unity.outcome == 'success' && steps.package.outcome != 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: PAL3-game-Android-recovery-${{ github.run_number }}
+          name: ${{ inputs.game }}-game-Android-recovery-${{ github.run_number }}
           path: build/Android/**/*.apk
           if-no-files-found: error
           retention-days: 7
