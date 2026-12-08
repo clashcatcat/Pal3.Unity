@@ -1,0 +1,100 @@
+name: Build PAL3 game APK (Unity)
+
+# A full Unity build is deliberately manual and separate from the save editor.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pal3-game-android
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check Unity activation configuration before downloading the editor
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        shell: bash
+        run: |
+          missing=0
+          for key in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!key}" ]; then
+              echo "::error::Missing repository Actions secret: $key. See Notes/AndroidBuild.md."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: true
+
+      - name: Record game source and Unity version
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          cat ProjectSettings/ProjectVersion.txt
+          {
+            echo '### PAL3 game build'
+            echo "Source: $(git rev-parse HEAD)"
+            cat ProjectSettings/ProjectVersion.txt
+            echo 'This workflow builds the game source as selected; it does not yet apply a refresh-rate patch.'
+            echo 'Original game data and user saves are not included.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Free space on the disposable build runner
+        shell: bash
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          docker image prune --all --force
+          df -h .
+
+      - uses: actions/cache@v4
+        with:
+          path: Library
+          key: pal3-game-android-library-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            pal3-game-android-library-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+
+      # Match the upstream Android workflow's builder configuration.
+      - uses: game-ci/unity-builder@v6.0.0
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: Android
+          buildName: PAL3
+          versioning: None
+          containerRegistryImageVersion: '4'
+          cliVersion: v0.1.73
+
+      - name: Hash generated APKs
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          root = Path('build/Android')
+          apks = sorted(root.rglob('*.apk'))
+          if not apks:
+              raise SystemExit('Unity did not produce an APK')
+          with (root / 'SHA256SUMS.txt').open('w') as output:
+              for apk in apks:
+                  output.write(f'{hashlib.file_digest(apk.open("rb"), "sha256").hexdigest()}  {apk.relative_to(root)}\n')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PAL3-game-Android-${{ github.run_number }}
+          path: build/Android
+          if-no-files-found: error
+          retention-days: 7
