@@ -43,6 +43,9 @@ jobs:
           javac -d /tmp/pal3-refresh-tests Assets/Plugins/Android/RefreshRateModePolicy.java Tools/AndroidRefreshRate/ModePolicyTest.java
           java -cp /tmp/pal3-refresh-tests ModePolicyTest
 
+      - name: Test APK packaging (including read-only build directories)
+        run: python3 -m unittest discover -s Tools/AndroidCI/Tests -v
+
       - name: Record game source and Unity version
         shell: bash
         run: |
@@ -63,16 +66,28 @@ jobs:
           docker image prune --all --force
           df -h .
 
-      - uses: actions/cache@v4
+      - name: Restore Unity Library (imports, shaders, project Bee and IL2CPP)
+        id: library-cache
+        uses: actions/cache/restore@v4
         with:
           path: Library
-          key: pal3-game-android-library-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
+          key: pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-${{ github.sha }}
           restore-keys: |
-            pal3-game-android-library-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+            pal3-android-library-v2-${{ hashFiles('ProjectSettings/ProjectVersion.txt', 'Packages/manifest.json', 'Packages/packages-lock.json') }}-
+
+      - name: Restore Unity machine-level incremental build cache
+        id: bee-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/unity3d/bee
+          key: pal3-android-bee-v1-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}-${{ github.sha }}
+          restore-keys: |
+            pal3-android-bee-v1-${{ hashFiles('ProjectSettings/ProjectVersion.txt') }}-
 
       # Modern Personal licenses use account activation, not importing a
       # machine-bound .ulf from Windows via -manualLicenseFile.
       - uses: game-ci/unity-builder@v6.0.0
+        id: unity
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -83,24 +98,57 @@ jobs:
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.77
 
-      - name: Hash generated APKs
+      - name: Normalize Docker output and cache ownership
+        if: always() && !cancelled() && steps.unity.outcome != 'skipped'
+        id: ownership
         shell: bash
         run: |
-          python3 - <<'PY'
-          import hashlib
-          from pathlib import Path
-          root = Path('build/Android')
-          apks = sorted(root.rglob('*.apk'))
-          if not apks:
-              raise SystemExit('Unity did not produce an APK')
-          with (root / 'SHA256SUMS.txt').open('w') as output:
-              for apk in apks:
-                  output.write(f'{hashlib.file_digest(apk.open("rb"), "sha256").hexdigest()}  {apk.relative_to(root)}\n')
-          PY
+          for directory in Library build "$HOME/.cache/unity3d/bee"; do
+            if [ -d "$directory" ]; then
+              sudo chown -R "$(id -u):$(id -g)" "$directory"
+              sudo chmod -R u+rwX "$directory"
+              du -sh "$directory"
+            fi
+          done
+          if [ -d Library ]; then echo 'library=true' >> "$GITHUB_OUTPUT"; fi
+          if [ -d "$HOME/.cache/unity3d/bee" ]; then echo 'bee=true' >> "$GITHUB_OUTPUT"; fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Package APKs and checksums outside container output
+        if: always() && !cancelled() && steps.unity.outcome == 'success'
+        id: package
+        shell: bash
+        run: python3 Tools/AndroidCI/package_apks.py
+
+      - name: Upload APKs and checksums
+        if: always() && !cancelled() && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@v4
         with:
           name: PAL3-game-Android-${{ github.run_number }}
-          path: build/Android
+          path: ci-output/android
           if-no-files-found: error
           retention-days: 7
+
+      - name: Recover raw APKs if packaging failed
+        if: always() && !cancelled() && steps.unity.outcome == 'success' && steps.package.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PAL3-game-Android-recovery-${{ github.run_number }}
+          path: build/Android/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      # Save explicitly, even if hashing/packaging/uploading failed. The combined
+      # cache action's default post-job save is skipped when the job has failed.
+      - name: Save Unity Library after successful Unity build
+        if: always() && !cancelled() && steps.unity.outcome == 'success' && steps.ownership.outcome == 'success' && steps.ownership.outputs.library == 'true' && steps.library-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Library
+          key: ${{ steps.library-cache.outputs.cache-primary-key }}
+
+      - name: Save Unity machine-level incremental build cache
+        if: always() && !cancelled() && steps.unity.outcome == 'success' && steps.ownership.outcome == 'success' && steps.ownership.outputs.bee == 'true' && steps.bee-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/unity3d/bee
+          key: ${{ steps.bee-cache.outputs.cache-primary-key }}

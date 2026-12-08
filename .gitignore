@@ -94,3 +94,7 @@ crashlytics-build.properties
 /Tools/**/bin/
 /Tools/**/obj/
 /Tools/**/TestResults/
+
+# CI delivery staging and Python verification caches
+/ci-output/
+Tools/AndroidCI/**/__pycache__/

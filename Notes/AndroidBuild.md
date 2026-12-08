@@ -78,3 +78,21 @@ adb shell dumpsys oplusscreenmode > pal3-oplus-test.txt
 ### Unity 6 Personal 云端激活更新
 
 首轮运行 47967256828 使用原项目的 v0.1.73 文件激活路径，加载 Windows `.ulf` 时返回 `Code 400: TimeStamp validation failed`，没有进入工程编译。现改用 GameCI CLI v0.1.77，并只向构建步骤传入 Unity 账号，走其内置 Personal 在线激活；不再把本机绑定的 `.ulf` 导入云端编辑器。已有 `UNITY_LICENSE` Secret 可保留，但当前构建步骤不使用它。此流程仍须账号有有效 Personal 权益，服务器、账号或席位限制可能导致激活失败。
+
+
+## 2026-12-08：产物权限与缓存保存修复
+
+运行 `47968408269` 的 Unity 步骤成功（约 36 分 45 秒，含环境/激活），内部 BuildScript 报告打包约 30 分 17 秒；其中双架构 IL2CPP/Bee 原生编译有一段耗时 22 分 17 秒。随后普通 runner 用户在 Docker 生成的 `build/Android` 中写 SHA256SUMS 时遭遇 PermissionError，APK 上传与默认 cache action 的 post-job 保存被跳过。
+
+查到该次运行只保留构建日志，没有 APK artifact；当时仓库缓存也只有 GameCI CLI 下载缓存，没有 Unity Library。已结束的临时 runner 不能靠“只重跑最后一行”取回，因此需要用新流程重新构建一次。不要对旧运行直接 Re-run，它仍会使用旧工作流。
+
+修复后：
+
+- Unity 退出后统一修复 `build`、`Library` 及存在的机器级 Bee 缓存的属主与用户读写权限。
+- APK 复制到 runner 创建的 `ci-output/android`，在副本目录计算 SHA-256，不在容器输出目录写文件；保持 APK 原字节和签名。
+- 打包失败时仍尝试上传原始 APK，避免校验步骤再次阻断唯一的安装包。
+- 使用独立的 `actions/cache/restore` 和 `actions/cache/save`，显式 `always()` 保存成功 Unity 构建的 Library，即使后续打包/上传失败也执行。
+- Library 包含导入、ShaderCache、Bee 和 IL2CPP 编译结果；另外在机器级 Bee 目录存在时单独保存。按 Unity/包版本分隔兼容前缀，每个提交保存新的增量状态，避免一个固定 key 永远不更新。
+- 新增只读目录打包、同名 APK 子目录和损坏/缺失产物回归检查。
+
+首次修复运行仍没有之前的 Unity 缓存，会冷构建；只有这次完成缓存保存后，后续兼容构建才能复用。更换 Unity、依赖包或编译配置仍可能造成部分或全部重编译，不能承诺固定几分钟。Docker 编辑器镜像没有整份缓存，以免把大型镜像重复占用缓存空间；缓存也不能省掉必要的许可激活、打包和签名步骤。
