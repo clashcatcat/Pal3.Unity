@@ -73,3 +73,8 @@ adb shell dumpsys oplusscreenmode > pal3-oplus-test.txt
 ```
 
 若请求日志显示 120Hz、实际模式仍为 60Hz，并且仍有 Oplus 窗口覆盖，再单独测试不声明游戏分类的版本；当前没有修改这一项。
+
+
+### Unity 6 Personal 云端激活更新
+
+首轮运行 47967256828 使用原项目的 v0.1.73 文件激活路径，加载 Windows `.ulf` 时返回 `Code 400: TimeStamp validation failed`，没有进入工程编译。现改用 GameCI CLI v0.1.77，并只向构建步骤传入 Unity 账号，走其内置 Personal 在线激活；不再把本机绑定的 `.ulf` 导入云端编辑器。已有 `UNITY_LICENSE` Secret 可保留，但当前构建步骤不使用它。此流程仍须账号有有效 Personal 权益，服务器、账号或席位限制可能导致激活失败。
