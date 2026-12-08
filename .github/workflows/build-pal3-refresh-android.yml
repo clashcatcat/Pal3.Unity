@@ -163,8 +163,8 @@ jobs:
           from pathlib import Path
           import shutil
           import zipfile
-          
-          
+
+
           def package(source: Path, destination: Path) -> list[Path]:
               apks = sorted(source.rglob('*.apk'))
               if not apks:
@@ -188,8 +188,8 @@ jobs:
               # Source can be read-only: no checksum or metadata is written there.
               (destination / 'SHA256SUMS.txt').write_text(''.join(records), encoding='utf-8')
               return outputs
-          
-          
+
+
           if __name__ == '__main__':
               parser = argparse.ArgumentParser(description=__doc__)
               parser.add_argument('--source', type=Path, default=Path('build/Android'))
