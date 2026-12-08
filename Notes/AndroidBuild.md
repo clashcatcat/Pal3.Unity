@@ -32,15 +32,15 @@
 
 该流程沿用游戏现有 GameCI 流程的激活方式。请在本游戏 fork 中配置以下 Actions secrets；Secrets 不会从原游戏或存档工坊仓库自动继承，流程会在下载大型编辑器镜像前检查并停止：
 
-- `UNITY_LICENSE`：有效 Unity Personal `.ulf` 许可证文件的完整内容。
+- `UNITY_LICENSE`：此前文件激活方案使用；当前 Personal 在线激活不需要，可保留已有值。
 - `UNITY_EMAIL`：对应 Unity 账号邮箱。
 - `UNITY_PASSWORD`：对应 Unity 账号密码。
 
 请在 `https://github.com/clashcatcat/Pal3.Unity/settings/secrets/actions`，即游戏 fork 的 **Settings → Secrets and variables → Actions → New repository secret** 中自行填写，不要在聊天、源码或工作流明文中发送这些信息。这里需要的是许可证配置，不是重新授权提交代码。
 
-GameCI 当前文档建议通过 Unity Hub 登录并获取免费 Personal 许可证；Mac 常见许可证路径为 `/Library/Application Support/Unity/Unity_lic.ulf`。能否生成/激活以实际账号与 Hub 为准。可先安装 Hub 处理激活，不必为了设置 CI 先下载完整 Android 编译环境。如果 Hub 无法生成 `.ulf`，不能假定空文件或只填账号就能构建，应按 GameCI 当前激活说明处理。
+先通过 Unity Hub 登录并获取免费 Personal 许可证，确保账号已有有效 Personal 权益；Mac 常见许可证路径为 `/Library/Application Support/Unity/Unity_lic.ulf`。能否生成/激活以实际账号与 Hub 为准。可先安装 Hub 处理激活，不必为了设置 CI 先下载完整 Android 编译环境。如果 Hub 无法生成 `.ulf`，不能假定空文件或只填账号就能构建，应按 GameCI 当前激活说明处理。
 
-配置完成后手动运行工作流，成功产物在该次运行的 Artifacts 中。当前没有配置游戏原作者的签名密钥，测试 APK 不应被当作可直接覆盖原游戏的更新包；需要先安排存档和游戏数据的保留/测试安装方式。
+当前只要求 `UNITY_EMAIL` 与 `UNITY_PASSWORD` 两项。配置完成后手动运行工作流，成功产物在该次运行的 Artifacts 中。当前没有配置游戏原作者的签名密钥，测试 APK 不应被当作可直接覆盖原游戏的更新包；需要先安排存档和游戏数据的保留/测试安装方式。
 
 参考：
 

@@ -18,13 +18,12 @@ jobs:
     steps:
       - name: Check Unity activation configuration before downloading the editor
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         shell: bash
         run: |
           missing=0
-          for key in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+          for key in UNITY_EMAIL UNITY_PASSWORD; do
             if [ -z "${!key}" ]; then
               echo "::error::Missing repository Actions secret: $key. See Notes/AndroidBuild.md."
               missing=1
@@ -105,14 +104,3 @@ jobs:
           path: build/Android
           if-no-files-found: error
           retention-days: 7
-
-      - name: Upload Unity diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: PAL3-game-build-diagnostics-${{ github.run_number }}
-          path: |
-            artifacts
-            Logs
-          if-no-files-found: ignore
-          retention-days: 3
