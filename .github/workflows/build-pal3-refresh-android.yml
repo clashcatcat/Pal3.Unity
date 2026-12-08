@@ -37,6 +37,13 @@ jobs:
           fetch-depth: 1
           lfs: true
 
+      - name: Test display-mode selection policy
+        shell: bash
+        run: |
+          mkdir -p /tmp/pal3-refresh-tests
+          javac -d /tmp/pal3-refresh-tests Assets/Plugins/Android/RefreshRateModePolicy.java Tools/AndroidRefreshRate/ModePolicyTest.java
+          java -cp /tmp/pal3-refresh-tests ModePolicyTest
+
       - name: Record game source and Unity version
         shell: bash
         run: |
@@ -46,7 +53,7 @@ jobs:
             echo '### PAL3 game build'
             echo "Source: $(git rev-parse HEAD)"
             cat ProjectSettings/ProjectVersion.txt
-            echo 'This workflow builds the game source as selected; it does not yet apply a refresh-rate patch.'
+            echo 'Native Android refresh-rate preference test: game category retained; no original game data included.'
             echo 'Original game data and user saves are not included.'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -98,3 +105,14 @@ jobs:
           path: build/Android
           if-no-files-found: error
           retention-days: 7
+
+      - name: Upload Unity diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PAL3-game-build-diagnostics-${{ github.run_number }}
+          path: |
+            artifacts
+            Logs
+          if-no-files-found: ignore
+          retention-days: 3

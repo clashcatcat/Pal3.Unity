@@ -26,7 +26,7 @@
 
 流程构建当前游戏 fork 所选分支的源码，按工程要求使用 GameCI 构建 Android APK，后续高刷修改也放在此 fork 中。Unity Library 缓存用于后续构建，产物保留 7 天。原版游戏资源、用户存档不参与构建或上传。
 
-目前这是一份游戏基线构建入口，尚未加入高刷补丁，也没有生成或验证测试 APK。Unity 首次完整导入和构建明显重于存档工坊；GitHub 公共仓库标准托管 runner 的计费按 GitHub 当时的账户规则执行，缓存/产物仍占空间。
+目前已加入安卓高刷请求测试改动，尚待 Unity 完整构建和真机验证。Unity 首次完整导入和构建明显重于存档工坊；GitHub 公共仓库标准托管 runner 的计费按 GitHub 当时的账户规则执行，缓存/产物仍占空间。
 
 ## 需要先配置 Unity 激活
 
@@ -47,3 +47,29 @@ GameCI 当前文档建议通过 Unity Hub 登录并获取免费 Personal 许可�
 - https://docs.unity.com/en-us/engine/6000.6/manual/platform-specific/android/getting-started/sdksetup
 - https://game.ci/docs/github/activation/
 - 游戏原 Android 工作流：`.github/workflows/build-pal3-mono-android.yml`
+
+
+## 高刷测试改动
+
+本次保留原游戏分类、包名和原来的 30/60/90/120 设置。增加 `DisplayRefreshRate.java` / `AndroidDisplayRefreshRate.cs`：
+
+- 按当前物理分辨率枚举 Android Display.Mode，优先选择满足目标且能均匀显示游戏帧的模式；没有对应高刷模式时使用实际支持的回退，不改变分辨率。
+- 同时设置窗口 `preferredDisplayModeId` / `preferredRefreshRate`，并对最大的 SurfaceView 提交 `Surface.setFrameRate`（Android 11+）。Surface 重建时重新提交画面请求。
+- 设置改变、回到前台和分辨率改变时重新请求；不逐帧调用 JNI 或反复强制切显示模式。
+- 只使用公开 API，不改系统全局设置，不要求 Root/Shizuku；系统仍可根据自身策略拒绝请求。
+- `PAL3RefreshRate` 日志包括 target、supported、requestedMode、requestedHz、currentHz 和延迟观察的 observedHz。读日志必须区分请求值与实际值，120Hz 也不代表已经测到 120 个独立游戏帧。
+
+本地 Android 35 API 编译及 12 项独立模式选择检查已通过。完整 Unity 编译、OnePlus 13 / ColorOS 17 刷新率和实际渲染帧率仍需验证。
+
+测试 APK 的包名保持不变，以减少包名分类差异对结果的影响；但本仓库没有原游戏签名密钥，所以不能保证能覆盖安装。安装前先保留原存档及游戏数据，不要为了签名冲突直接卸载唯一一份游戏。
+
+手机已安装测试包并进入可移动场景、选择 120 帧后，电脑可收集：
+
+```sh
+adb logcat -d -s PAL3RefreshRate > pal3-refresh-test.txt
+adb shell dumpsys display > pal3-display-test.txt
+adb shell dumpsys window windows > pal3-window-test.txt
+adb shell dumpsys oplusscreenmode > pal3-oplus-test.txt
+```
+
+若请求日志显示 120Hz、实际模式仍为 60Hz，并且仍有 Oplus 窗口覆盖，再单独测试不声明游戏分类的版本；当前没有修改这一项。
